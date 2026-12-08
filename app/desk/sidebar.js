@@ -108,15 +108,15 @@ export class ManualSidebar {
     if (!query.trim()) {
       byId('search-count').textContent = 'Enter words from a reading, note or table.';
     } else if (matches.length < total) {
-      byId('search-count').textContent = 'Showing ' + matches.length + ' of ' + total + ' matching readings';
+      byId('search-count').textContent = 'Showing ' + matches.length + ' of ' + total + ' matches';
     } else {
-      byId('search-count').textContent = total + ' matching readings';
+      byId('search-count').textContent = total + (total === 1 ? ' match' : ' matches');
     }
     const list = document.createDocumentFragment();
     for (const match of matches) {
       const item = document.createElement('li');
       const entry = this.catalog.find(match.key);
-      const action = button('', 'result-button', () => this.actions.jump(match.key, 'search'));
+      const action = button('', 'result-button', () => this.actions.locate(match));
       action.append(
         line('small', entry.chapter.title + ' · ' + match.field, 'result-detail'),
         line('strong', entry.block.title),

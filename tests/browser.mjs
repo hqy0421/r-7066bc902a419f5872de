@@ -72,6 +72,47 @@ try {
     for await (const chunk of await result.createReadStream()) chunks.push(chunk);
     return JSON.parse(Buffer.concat(chunks));
   }
+  const settle = () => page.evaluate(() => new Promise(resolve =>
+    requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  const relativeBox = selector => page.locator(selector).first().evaluate(node => {
+    const viewport = document.querySelector('#viewport');
+    const rect = node.getBoundingClientRect();
+    const frame = viewport.getBoundingClientRect();
+    return {
+      top: rect.top - frame.top - viewport.clientTop,
+      height: rect.height,
+      viewport: viewport.clientHeight,
+    };
+  });
+  const selectionMeasure = () => page.evaluate(() => {
+    const selection = window.getSelection();
+    if (!selection.rangeCount) return null;
+    const range = selection.getRangeAt(0);
+    const container = range.startContainer.nodeType === 1
+      ? range.startContainer
+      : range.startContainer.parentElement;
+    const article = container.closest('.reading');
+    const host = container.closest('p, h2, td, th, li, .note-toggle, .note-body') ?? container;
+    const prefix = document.createRange();
+    prefix.selectNodeContents(host);
+    prefix.setEnd(range.startContainer, range.startOffset);
+    const viewport = document.querySelector('#viewport');
+    const rect = range.getBoundingClientRect();
+    const frame = viewport.getBoundingClientRect();
+    return {
+      text: selection.toString(),
+      key: article?.dataset.key,
+      charOffset: prefix.toString().length,
+      top: rect.top - frame.top - viewport.clientTop,
+      height: rect.height,
+      viewport: viewport.clientHeight,
+    };
+  });
+  const findResults = () => page.locator('#matches button').evaluateAll(buttons =>
+    buttons.map((button, index) => ({
+      index,
+      detail: button.querySelector('.result-detail').textContent,
+    })));
 
   await status('Opened Estuary Survey Field Manual');
   await page.waitForFunction(() => Number(document.querySelector('#window-facts dt:nth-last-of-type(2) + dd').textContent) > 0);
@@ -157,6 +198,81 @@ try {
     compact: compact.height,
     measured: audit.all.measured,
     absoluteResidualP95: audit.all.absolute.p95,
+  });
+
+  // Find lists every occurrence separately, brings the selected one into the
+  // viewport, and only remembers the jump once arrival is confirmed.
+  await page.locator('[data-pane="outline"]').click();
+  await page.locator('#chapter-list button').nth(7).click();
+  await status('Arrived · Western Pools');
+  const readingPointBeforeFind = await scrollTop();
+  assert.ok(readingPointBeforeFind > 10000);
+  await page.locator('[data-pane="find"]').click();
+  await page.locator('#query').fill('the');
+  await page.waitForTimeout(150);
+  assert.match(await page.locator('#search-count').textContent(), /\d+ matches/);
+  const repeatedHits = (await findResults()).filter(item => item.detail.includes('body'));
+  assert.ok(repeatedHits.length >= 2);
+  await page.locator('#matches button').nth(repeatedHits[1].index).click();
+  await status('Arrived · Freshwater Gate / Bank material');
+  await settle();
+  const secondHit = await selectionMeasure();
+  assert.equal(secondHit.text.toLowerCase(), 'the');
+  assert.equal(secondHit.key, 'reading-1');
+  assert.ok(secondHit.top >= 0 && secondHit.top + secondHit.height <= secondHit.viewport + 1);
+  await page.locator('#query').fill('the');
+  await page.waitForTimeout(150);
+  await page.locator('#matches button').nth(repeatedHits[0].index).click();
+  await status('Arrived · Freshwater Gate / Bank material');
+  await settle();
+  const firstHit = await selectionMeasure();
+  assert.equal(firstHit.text.toLowerCase(), 'the');
+  assert.notEqual(firstHit.charOffset, secondHit.charOffset,
+    'the second occurrence in a paragraph must not land on the first');
+  await page.locator('#back').click();
+  await status('Arrived · Freshwater Gate / Bank material');
+  await settle();
+  await page.locator('#back').click();
+  await page.waitForFunction(before =>
+    Math.abs(document.querySelector('#viewport').scrollTop - before) <= 2, readingPointBeforeFind);
+  assert.ok(Math.abs((await scrollTop()) - readingPointBeforeFind) <= 2,
+    'Back restores the reading point from before the find clicks');
+
+  await page.locator('#query').fill('observers');
+  await page.waitForTimeout(150);
+  const noteResult = (await findResults()).find(item => item.detail.includes('note'));
+  assert.ok(noteResult);
+  await page.locator('#matches button').nth(noteResult.index).click();
+  await status('Arrived · Freshwater Gate / Reference post');
+  await page.waitForFunction(() =>
+    document.querySelector('[data-key="reading-4"] .note-toggle').getAttribute('aria-expanded') === 'true');
+  const noteBox = await relativeBox('[data-key="reading-4"] .note-body p');
+  assert.ok(noteBox.top >= 0 && noteBox.top + noteBox.height <= noteBox.viewport + 1);
+  const noteHit = await selectionMeasure();
+  assert.equal(noteHit.text.toLowerCase(), 'observers');
+  assert.ok(noteHit.top >= 0 && noteHit.top + noteHit.height <= noteHit.viewport + 1);
+
+  await page.locator('#query').fill('t123 / 90');
+  await page.waitForTimeout(150);
+  assert.equal(await page.locator('#matches button').count(), 1);
+  await page.locator('#matches button').first().click();
+  await status('Arrived ·');
+  const lateRow = await relativeBox('[data-key="reading-123"] .reading-table tbody tr:nth-child(90)');
+  assert.ok(lateRow.top >= 0 && lateRow.top + lateRow.height <= lateRow.viewport + 1);
+  const backEnabledBeforeCancel = await page.locator('#back').isEnabled();
+  await page.locator('#query').fill('t123 / 89');
+  await page.waitForTimeout(150);
+  await page.locator('#matches button').first().click();
+  await page.locator('#page-down').click();
+  await page.waitForTimeout(300);
+  assert.equal(await page.locator('#back').isEnabled(), backEnabledBeforeCancel,
+    'a cancelled find jump must not add a history entry');
+  evidence.cases.push({
+    case: 'per-occurrence find, folded note and late table row arrival',
+    repeatedHits: repeatedHits.length,
+    firstOffset: firstHit.charOffset,
+    secondOffset: secondHit.charOffset,
+    lateRowTop: lateRow.top,
   });
 
   await page.setViewportSize({ width: 980, height: 930 });

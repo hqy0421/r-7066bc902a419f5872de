@@ -32,7 +32,7 @@ test('parser rejects an ambiguous block identity and an incomplete table row', (
   assert.throws(() => parseManual(malformed), /rows\[0\]/);
 });
 
-test('search includes unmounted table rows and notes with chapter and type filters', () => {
+test('search lists every occurrence, including repeats inside one passage, with dom locators', () => {
   const tables = searchCatalog(catalog, 'Lower marker visible', { kind: 'table', chapter: 'reach-2' });
   assert.ok(tables.total > 0);
   assert.ok(tables.matches.every(match => match.field === 'row'));
@@ -40,6 +40,30 @@ test('search includes unmounted table rows and notes with chapter and type filte
   const count = searchCatalog(catalog, 'reference', { limit: 4 });
   assert.equal(count.matches.length, 4);
   assert.ok(count.total > 4);
+
+  const repeated = searchCatalog(catalog, 'the', { chapter: 'reach-1', limit: 400 });
+  const firstReading = repeated.matches.filter(match => match.key === 'reading-1');
+  const paragraphHits = firstReading.filter(match => match.locate.zone === 'paragraph' &&
+    match.locate.ordinal === 0);
+  assert.ok(paragraphHits.length >= 2);
+  const offsets = new Set(paragraphHits.map(match => match.locate.offset));
+  assert.equal(offsets.size, paragraphHits.length);
+  assert.ok(paragraphHits.every(match => match.locate.length === 3));
+  assert.ok(paragraphHits.every(match => match.sample.found.toLowerCase() === 'the'));
+  const ordered = paragraphHits.map(match => match.locate.offset);
+  assert.deepEqual(ordered, [...ordered].sort((a, b) => a - b));
+
+  const bigTable = catalog.find('reading-123');
+  const uniqueCell = bigTable.block.rows[89][0].toLowerCase();
+  const rowMatches = searchCatalog(catalog, uniqueCell, { limit: 400 }).matches
+    .filter(match => match.key === 'reading-123' && match.locate.zone === 'tableRow');
+  assert.equal(rowMatches.length, 1);
+  assert.equal(rowMatches[0].locate.ordinal, 89);
+
+  const notes = searchCatalog(catalog, 'observers', { limit: 400 }).matches
+    .filter(match => match.key === 'reading-4' && match.locate.zone === 'note');
+  assert.equal(notes.length, 1);
+  assert.equal(notes[0].locate.ordinal, 0);
 });
 
 test('height index applies fractional updates and assigns exact boundaries to the next block', () => {

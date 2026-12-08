@@ -54,6 +54,7 @@ class FieldDesk {
     this.sidebar = new ManualSidebar(this.marks, {
       current: () => this.surface?.anchor,
       jump: (key, purpose) => this.move(key, purpose),
+      locate: match => this.locate(match),
       restore: mark => this.restore(mark),
       notice,
     });
@@ -194,7 +195,13 @@ class FieldDesk {
 
   move(key, purpose) {
     this.walk?.cancel('Reader selected a destination');
+    this.surface?.clearFindHit();
     return this.navigation?.jump(key, purpose);
+  }
+
+  locate(match) {
+    this.walk?.cancel('Reader selected a find result');
+    return this.navigation?.locate(match, 'search');
   }
 
   history(direction) {

@@ -44,7 +44,7 @@ function renderRecord(block, expanded, onExpand) {
   const body = element('div', 'note-body');
   body.id = 'note-' + block.id;
   button.setAttribute('aria-controls', body.id);
-  function update(open) {
+  function paint(open) {
     body.replaceChildren();
     button.setAttribute('aria-expanded', String(open));
     button.textContent = (open ? 'Hide notes · ' : 'Read notes · ') + block.caption;
@@ -57,10 +57,11 @@ function renderRecord(block, expanded, onExpand) {
   }
   button.addEventListener('click', () => {
     const open = button.getAttribute('aria-expanded') !== 'true';
-    update(open);
+    paint(open);
     onExpand(block.id, open);
   });
-  update(expanded);
+  wrap.setNoteOpen = open => paint(open);
+  paint(expanded);
   wrap.append(button, body);
   return wrap;
 }

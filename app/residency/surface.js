@@ -1,6 +1,7 @@
 import { HeightIndex } from '../geometry/heights.js';
-import { planWindow, snapshotAnchor, resolveAnchor, overlapAt, pageTarget } from '../geometry/window.js';
+import { planWindow, snapshotAnchor, resolveAnchor, overlapAt, pageTarget, clamp } from '../geometry/window.js';
 import { createBlock, inspectReading } from './block-view.js';
+import { resolveLocate } from './locate.js';
 import { BoxObserver } from './measurement.js';
 
 export class ReadingSurface {
@@ -12,6 +13,7 @@ export class ReadingSurface {
     this.onFrame = onFrame;
     this.expanded = new Set();
     this.nodes = new Map();
+    this.findHitKey = '';
     this.heights = new HeightIndex(catalog, viewport.clientWidth, this.expanded);
     this.margin = 500;
     this.ticket = null;
@@ -52,7 +54,71 @@ export class ReadingSurface {
     this.observer.forget(node);
     node.remove();
     this.nodes.delete(key);
+    if (this.findHitKey === key) this.findHitKey = '';
     this.counters.evicted++;
+  }
+
+  setDisclosure(key, open) {
+    const node = this.nodes.get(key);
+    if (!node) return false;
+    const note = node.querySelector('.field-note');
+    const button = node.querySelector('.note-toggle');
+    if (!note || !button || button.getAttribute('aria-expanded') === String(open)) return open;
+    note.setNoteOpen(open);
+    if (open) this.expanded.add(key);
+    else this.expanded.delete(key);
+    this.schedule('disclosure');
+    return open;
+  }
+
+  resolveTarget(locator) {
+    if (!this.catalog.find(locator.key)) return { status: 'missing' };
+    const node = this.nodes.get(locator.key);
+    if (!node) return { status: 'pending' };
+    return resolveLocate(node, locator, locator.matched);
+  }
+
+  revealTarget(locator, resolution) {
+    const entry = this.catalog.find(locator.key);
+    const rect = resolution.range.getBoundingClientRect();
+    const frame = this.viewport.getBoundingClientRect();
+    const relativeTop = rect.top - frame.top - this.viewport.clientTop;
+    const preferred = this.viewport.clientHeight * 0.25;
+    const maxScroll = Math.max(0, this.heights.total - this.viewport.clientHeight);
+    const desired = clamp(this.viewport.scrollTop + relativeTop - preferred, 0, maxScroll);
+    if (Math.abs(desired - this.viewport.scrollTop) > 1) {
+      this.viewport.scrollTop = desired;
+      this.schedule('seek');
+    }
+    const after = resolution.range.getBoundingClientRect();
+    const top = after.top - frame.top - this.viewport.clientTop;
+    const offset = clamp(this.viewport.scrollTop - this.heights.top(entry.index), 0,
+      this.heights.heights[entry.index] - 0.01);
+    return {
+      top,
+      height: after.height,
+      viewport: this.viewport.clientHeight,
+      visible: Math.max(0, Math.min(top + after.height, this.viewport.clientHeight) -
+        Math.max(top, 0)),
+      offset,
+      desired,
+    };
+  }
+
+  markHit(locator, range) {
+    this.clearFindHit();
+    const node = this.nodes.get(locator.key);
+    if (!node) return;
+    node.classList.add('find-hit');
+    this.findHitKey = locator.key;
+    const selection = window.getSelection();
+    selection.removeAllRanges();
+    selection.addRange(range);
+  }
+
+  clearFindHit() {
+    if (this.findHitKey) this.nodes.get(this.findHitKey)?.classList.remove('find-hit');
+    this.findHitKey = '';
   }
 
   mount(entry) {
@@ -186,6 +252,9 @@ export class ReadingSurface {
     this.viewport.removeEventListener('scroll', this.scroll);
     if (this.ticket !== null) cancelAnimationFrame(this.ticket);
     this.observer.close();
+    const selection = window.getSelection();
+    if (selection && this.findHitKey) selection.removeAllRanges();
+    this.findHitKey = '';
     this.nodes.clear();
     this.layer.replaceChildren();
     this.canvas.style.height = '0px';

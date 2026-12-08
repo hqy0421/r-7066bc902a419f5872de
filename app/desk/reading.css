@@ -146,3 +146,10 @@ mark {
   background: #e8da9e;
   color: inherit;
 }
+.reading.find-hit .reading-inner {
+  outline: 2px solid #b78b2f;
+  outline-offset: -2px;
+}
+.reading.find-hit ::selection {
+  background: #d9b35a;
+}

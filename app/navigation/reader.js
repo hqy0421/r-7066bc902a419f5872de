@@ -39,7 +39,7 @@ export class ReaderNavigation {
       if (pending.direction) {
         this.trail.arrive(pending.direction, pending.source, pending.anchor);
       } else if (pending.remember) {
-        this.trail.depart(pending.source, pending.anchor);
+        this.trail.depart(pending.source, pending.anchor, { force: pending.forceRemember });
       }
     }
     pending.resolve(outcome);
@@ -48,6 +48,7 @@ export class ReaderNavigation {
 
   confirm(pending) {
     if (pending !== this.pending) return;
+    if (pending.locate) return this.confirmLocate(pending);
     pending.frames++;
     const { anchor } = pending;
     const before = this.surface.viewport.scrollTop;
@@ -69,6 +70,47 @@ export class ReaderNavigation {
     pending.frame = requestAnimationFrame(() => this.confirm(pending));
   }
 
+  confirmLocate(pending) {
+    if (pending !== this.pending) return;
+    pending.frames++;
+    const locator = pending.locate;
+    const block = this.surface.seek(pending.anchor);
+    if (!block.ok) {
+      this.finish(pending, { ok: false, reason: block.reason ?? 'Reading disappeared' });
+      return;
+    }
+    if (locator.zone === 'note') this.surface.setDisclosure(locator.key, true);
+    const resolution = this.surface.resolveTarget(locator);
+    if (resolution.status === 'missing') {
+      this.finish(pending, { ok: false, reason: 'Match no longer exists in this edition' });
+      return;
+    }
+    if (resolution.status === 'pending') {
+      if (pending.frames >= 90 || performance.now() - pending.started > 3500) {
+        this.finish(pending, { ok: false, reason: 'Match did not enter the measured window' });
+        return;
+      }
+      pending.frame = requestAnimationFrame(() => this.confirmLocate(pending));
+      return;
+    }
+    const reveal = this.surface.revealTarget(locator, resolution);
+    const settled = Math.abs(reveal.desired - this.surface.viewport.scrollTop) <= 1;
+    const position = this.surface.position(locator.key);
+    const readable = position?.resident && position?.measured &&
+      reveal.visible > 0 && reveal.top >= -1 && reveal.top <= reveal.viewport - 1;
+    if (settled && readable) {
+      pending.anchor.offset = reveal.offset;
+      this.surface.markHit(locator, resolution.range);
+      this.finish(pending, { ok: true, top: this.surface.viewport.scrollTop, limited: false, hit: true });
+      return;
+    }
+    if (pending.frames >= 90 || performance.now() - pending.started > 3500) {
+      this.finish(pending, { ok: false, reason: 'Match did not enter the viewport' });
+      return;
+    }
+    pending.frame = requestAnimationFrame(() => this.confirmLocate(pending));
+  }
+
   travel(anchor, options = {}) {
     this.cancel('Superseded by another destination');
     const source = this.surface.anchor;
@@ -80,8 +122,10 @@ export class ReaderNavigation {
         anchor: { ...anchor },
         source,
         remember: options.remember !== false,
+        forceRemember: options.forceRemember === true,
         direction: options.direction ?? '',
         purpose: options.purpose ?? 'reading',
+        locate: options.locate ?? null,
         frames: 0,
         started: performance.now(),
         frame: null,
@@ -95,6 +139,11 @@ export class ReaderNavigation {
 
   jump(key, purpose = 'outline') {
     return this.travel(this.place(key), { purpose });
+  }
+
+  locate(match, purpose = 'search') {
+    const locator = { ...match.locate, key: match.key, matched: match.sample.found };
+    return this.travel(this.place(match.key), { purpose, locate: locator, forceRemember: true });
   }
 
   history(direction) {

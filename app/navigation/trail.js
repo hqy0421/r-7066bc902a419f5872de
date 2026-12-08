@@ -19,8 +19,8 @@ export class ReadingTrail {
     if (stack.length > this.limit) stack.shift();
   }
 
-  depart(source, destination) {
-    if (samePlace(source, destination)) return;
+  depart(source, destination, options = {}) {
+    if (!options.force && samePlace(source, destination)) return;
     this.remember(this.past, source);
     this.future.length = 0;
   }
